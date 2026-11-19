@@ -1,7 +1,7 @@
 #define MyAppName "Fixora"
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "Fixora"
-#define MyAppExeName "repair_shop_system.exe"
+#define MyAppExeName "fixora.exe"
 
 [Setup]
 AppId={{PHONEFIX-APP-2026}}
