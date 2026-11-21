@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import '../database/local_database.dart';
+import '../utils/formatting.dart';
 
 class RepairJobsScreen extends StatefulWidget {
-  const RepairJobsScreen({super.key});
+  final int? editRepairJobId;
+
+  const RepairJobsScreen({super.key, this.editRepairJobId});
 
   @override
   State<RepairJobsScreen> createState() => _RepairJobsScreenState();
@@ -12,6 +15,7 @@ class _RepairJobsScreenState extends State<RepairJobsScreen> {
   List<Map<String, dynamic>> _repairJobs = [];
   List<Map<String, dynamic>> _customers = [];
   bool _isLoading = true;
+  bool _editOpened = false;
 
   @override
   void initState() {
@@ -35,6 +39,20 @@ class _RepairJobsScreenState extends State<RepairJobsScreen> {
         _customers = customers;
         _isLoading = false;
       });
+
+      final editId = widget.editRepairJobId;
+      if (editId != null && !_editOpened) {
+        _editOpened = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final matches = _repairJobs
+              .where((item) => item['id'] == editId)
+              .toList();
+          final job = matches.isEmpty ? null : matches.first;
+          if (mounted && job != null) {
+            _showAddRepairJobDialog(job: job);
+          }
+        });
+      }
     } catch (e) {
       if (!mounted) return;
 
@@ -48,102 +66,236 @@ class _RepairJobsScreenState extends State<RepairJobsScreen> {
     }
   }
 
-  Future<void> _showAddRepairJobDialog() async {
-    int? selectedCustomerId;
-    final brandController = TextEditingController();
-    final modelController = TextEditingController();
-    final imeiController = TextEditingController();
-    final problemController = TextEditingController();
-    final diagnosisController = TextEditingController();
-    final technicianController = TextEditingController();
-    final expectedCompletionController = TextEditingController();
-    final notesController = TextEditingController();
+  Widget _responsiveFieldRow(Widget first, Widget second) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 560) {
+          return Column(children: [first, const SizedBox(height: 12), second]);
+        }
+
+        return Row(
+          children: [
+            Expanded(child: first),
+            const SizedBox(width: 16),
+            Expanded(child: second),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showAddRepairJobDialog({Map<String, dynamic>? job}) async {
+    final isEditing = job != null;
+    int? selectedCustomerId = job?['customer_id'] as int?;
+    bool createNewCustomer = !isEditing && _customers.isEmpty;
+    final customerNameController = TextEditingController();
+    final customerPhoneController = TextEditingController();
+    final customerEmailController = TextEditingController();
+    final customerAddressController = TextEditingController();
+    final brandController = TextEditingController(
+      text: job?['device_brand']?.toString() ?? '',
+    );
+    final modelController = TextEditingController(
+      text: job?['device_model']?.toString() ?? '',
+    );
+    final imeiController = TextEditingController(
+      text: job?['imei']?.toString() ?? '',
+    );
+    final problemController = TextEditingController(
+      text: job?['problem_description']?.toString() ?? '',
+    );
+    final diagnosisController = TextEditingController(
+      text: job?['diagnosis']?.toString() ?? '',
+    );
+    final technicianController = TextEditingController(
+      text: job?['technician']?.toString() ?? '',
+    );
+    final expectedCompletionController = TextEditingController(
+      text: job?['expected_completion']?.toString() ?? '',
+    );
+    final notesController = TextEditingController(
+      text: job?['notes']?.toString() ?? '',
+    );
+    final estimatedCostController = TextEditingController(
+      text: ((job?['estimated_cost'] as num?)?.toDouble() ?? 0).toStringAsFixed(
+        2,
+      ),
+    );
 
     final formKey = GlobalKey<FormState>();
-    String status = 'Received';
-
-    final customerOptions = _customers;
-
-    if (customerOptions.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Create a customer before creating a repair job.'),
-        ),
-      );
-      return;
-    }
+    String status = job?['status']?.toString() ?? 'Received';
+    final screenSize = MediaQuery.sizeOf(context);
+    final dialogWidth = (screenSize.width - 120).clamp(180.0, 680.0);
+    final formHeight = (screenSize.height - 210).clamp(120.0, 640.0);
 
     await showDialog(
       context: context,
       builder: (dialogContext) {
         return StatefulBuilder(
-          builder: (context, setDialogState) {
+          builder: (dialogContext, setDialogState) {
             return AlertDialog(
-              title: const Text('New Repair Job'),
+              title: Text(isEditing ? 'Edit Repair Job' : 'New Repair Job'),
               content: SizedBox(
-                width: 560,
+                width: dialogWidth.toDouble(),
+                height: formHeight.toDouble(),
                 child: SingleChildScrollView(
+                  physics: const ClampingScrollPhysics(),
                   child: Form(
                     key: formKey,
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        DropdownButtonFormField<int>(
-                          value: selectedCustomerId,
-                          hint: const Text('Select customer'),
-                          decoration: const InputDecoration(
-                            labelText: 'Customer *',
-                          ),
-                          items: customerOptions.map((customer) {
-                            final id = customer['id'] as int;
-                            final name =
-                                customer['name']?.toString() ?? 'Customer';
-                            return DropdownMenuItem<int>(
-                              value: id,
-                              child: Text(name),
-                            );
-                          }).toList(),
-                          onChanged: (value) {
-                            if (value != null) {
+                        if (!isEditing) ...[
+                          if (dialogWidth < 360)
+                            DropdownButtonFormField<bool>(
+                              initialValue: createNewCustomer,
+                              decoration: const InputDecoration(
+                                labelText: 'Customer Option',
+                              ),
+                              items: [
+                                if (_customers.isNotEmpty)
+                                  const DropdownMenuItem(
+                                    value: false,
+                                    child: Text('Select Existing Customer'),
+                                  ),
+                                const DropdownMenuItem(
+                                  value: true,
+                                  child: Text('Add New Customer'),
+                                ),
+                              ],
+                              onChanged: (value) {
+                                if (value != null) {
+                                  setDialogState(() {
+                                    createNewCustomer = value;
+                                  });
+                                }
+                              },
+                            )
+                          else
+                            SegmentedButton<bool>(
+                              segments: [
+                                if (_customers.isNotEmpty)
+                                  const ButtonSegment(
+                                    value: false,
+                                    label: Text('Existing Customer'),
+                                    icon: Icon(Icons.person_outline),
+                                  ),
+                                const ButtonSegment(
+                                  value: true,
+                                  label: Text('New Customer'),
+                                  icon: Icon(Icons.person_add_outlined),
+                                ),
+                              ],
+                              selected: {createNewCustomer},
+                              onSelectionChanged: (selection) {
+                                setDialogState(() {
+                                  createNewCustomer = selection.first;
+                                });
+                              },
+                            ),
+                          const SizedBox(height: 16),
+                        ],
+                        if (isEditing || !createNewCustomer) ...[
+                          DropdownButtonFormField<int>(
+                            initialValue: selectedCustomerId,
+                            hint: const Text('Select customer'),
+                            decoration: const InputDecoration(
+                              labelText: 'Select Customer *',
+                            ),
+                            items: _customers.map((customer) {
+                              final id = customer['id'] as int;
+                              final name =
+                                  customer['name']?.toString() ?? 'Customer';
+                              return DropdownMenuItem<int>(
+                                value: id,
+                                child: Text(name),
+                              );
+                            }).toList(),
+                            validator: (value) {
+                              if (value == null) return 'Select a customer';
+                              return null;
+                            },
+                            onChanged: (value) {
                               setDialogState(() {
                                 selectedCustomerId = value;
                               });
-                            }
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          controller: brandController,
-                          decoration: const InputDecoration(
-                            labelText: 'Device Brand *',
-                            hintText: 'Apple',
+                            },
                           ),
-                          validator: (value) {
-                            if (value == null || value.trim().isEmpty) {
-                              return 'Device brand is required';
-                            }
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          controller: modelController,
-                          decoration: const InputDecoration(
-                            labelText: 'Device Model *',
-                            hintText: 'iPhone 11',
+                          const SizedBox(height: 16),
+                        ] else ...[
+                          _responsiveFieldRow(
+                            TextFormField(
+                              controller: customerNameController,
+                              decoration: const InputDecoration(
+                                labelText: 'Customer Name *',
+                              ),
+                              validator: (value) {
+                                if (createNewCustomer &&
+                                    (value == null || value.trim().isEmpty)) {
+                                  return 'Customer name is required';
+                                }
+                                return null;
+                              },
+                            ),
+                            TextFormField(
+                              controller: customerPhoneController,
+                              keyboardType: TextInputType.phone,
+                              decoration: const InputDecoration(
+                                labelText: 'Phone Number *',
+                              ),
+                              validator: (value) {
+                                if (createNewCustomer &&
+                                    (value == null || value.trim().isEmpty)) {
+                                  return 'Phone number is required';
+                                }
+                                return null;
+                              },
+                            ),
                           ),
-                          validator: (value) {
-                            if (value == null || value.trim().isEmpty) {
-                              return 'Device model is required';
-                            }
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          controller: imeiController,
-                          decoration: const InputDecoration(
-                            labelText: 'IMEI',
-                            hintText: 'Optional',
+                          const SizedBox(height: 12),
+                          _responsiveFieldRow(
+                            TextFormField(
+                              controller: customerEmailController,
+                              keyboardType: TextInputType.emailAddress,
+                              decoration: const InputDecoration(
+                                labelText: 'Email (optional)',
+                              ),
+                            ),
+                            TextFormField(
+                              controller: customerAddressController,
+                              decoration: const InputDecoration(
+                                labelText: 'Address (optional)',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        _responsiveFieldRow(
+                          TextFormField(
+                            controller: brandController,
+                            decoration: const InputDecoration(
+                              labelText: 'Device Brand *',
+                              hintText: 'Apple',
+                            ),
+                            validator: (value) {
+                              if (value == null || value.trim().isEmpty) {
+                                return 'Device brand is required';
+                              }
+                              return null;
+                            },
+                          ),
+                          TextFormField(
+                            controller: modelController,
+                            decoration: const InputDecoration(
+                              labelText: 'Device Model *',
+                              hintText: 'iPhone 11',
+                            ),
+                            validator: (value) {
+                              if (value == null || value.trim().isEmpty) {
+                                return 'Device model is required';
+                              }
+                              return null;
+                            },
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -173,8 +325,35 @@ class _RepairJobsScreenState extends State<RepairJobsScreen> {
                           ),
                         ),
                         const SizedBox(height: 12),
+                        _responsiveFieldRow(
+                          TextFormField(
+                            controller: imeiController,
+                            decoration: const InputDecoration(
+                              labelText: 'IMEI',
+                              hintText: 'Optional',
+                            ),
+                          ),
+                          TextFormField(
+                            controller: estimatedCostController,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: const InputDecoration(
+                              labelText: 'Estimated Cost',
+                              prefixText: '₱ ',
+                            ),
+                            validator: (value) {
+                              final amount = double.tryParse(value ?? '');
+                              if (amount == null || amount < 0) {
+                                return 'Enter a valid amount';
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                        const SizedBox(height: 12),
                         DropdownButtonFormField<String>(
-                          value: status,
+                          initialValue: status,
                           decoration: const InputDecoration(
                             labelText: 'Status',
                           ),
@@ -222,26 +401,25 @@ class _RepairJobsScreenState extends State<RepairJobsScreen> {
                           ],
                           onChanged: (value) {
                             if (value != null) {
-                              setDialogState(() {
-                                status = value;
-                              });
+                              setDialogState(() => status = value);
                             }
                           },
                         ),
                         const SizedBox(height: 12),
-                        TextFormField(
-                          controller: technicianController,
-                          decoration: const InputDecoration(
-                            labelText: 'Technician',
-                            hintText: 'Optional',
+                        _responsiveFieldRow(
+                          TextFormField(
+                            controller: technicianController,
+                            decoration: const InputDecoration(
+                              labelText: 'Technician',
+                              hintText: 'Optional',
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          controller: expectedCompletionController,
-                          decoration: const InputDecoration(
-                            labelText: 'Expected Completion',
-                            hintText: '2026-08-20',
+                          TextFormField(
+                            controller: expectedCompletionController,
+                            decoration: const InputDecoration(
+                              labelText: 'Expected Completion',
+                              hintText: 'YYYY-MM-DD',
+                            ),
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -271,41 +449,90 @@ class _RepairJobsScreenState extends State<RepairJobsScreen> {
                         return;
                       }
 
-                      final customerId = selectedCustomerId;
-                      if (customerId == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Please select a customer.'),
-                          ),
-                        );
-                        return;
+                      String? optional(String value) {
+                        return value.trim().isEmpty ? null : value.trim();
                       }
 
-                      await LocalDatabase.addRepairJob(
-                        customerId: customerId,
-                        deviceBrand: brandController.text.trim(),
-                        deviceModel: modelController.text.trim(),
-                        imei: imeiController.text.trim().isEmpty
-                            ? null
-                            : imeiController.text.trim(),
-                        problemDescription: problemController.text.trim(),
-                        diagnosis: diagnosisController.text.trim().isEmpty
-                            ? null
-                            : diagnosisController.text.trim(),
-                        status: status,
-                        technician: technicianController.text.trim().isEmpty
-                            ? null
-                            : technicianController.text.trim(),
-                        expectedCompletion:
-                            expectedCompletionController.text.trim().isEmpty
-                            ? null
-                            : expectedCompletionController.text.trim(),
-                        notes: notesController.text.trim().isEmpty
-                            ? null
-                            : notesController.text.trim(),
-                      );
+                      if (isEditing) {
+                        await LocalDatabase.updateRepairJob(
+                          id: job['id'] as int,
+                          customerId: selectedCustomerId,
+                          deviceBrand: brandController.text.trim(),
+                          deviceModel: modelController.text.trim(),
+                          imei: optional(imeiController.text),
+                          problemDescription: problemController.text.trim(),
+                          diagnosis: optional(diagnosisController.text),
+                          status: status,
+                          estimatedCost: double.parse(
+                            estimatedCostController.text,
+                          ),
+                          finalCost:
+                              (job['final_cost'] as num?)?.toDouble() ?? 0,
+                          laborCost:
+                              (job['labor_cost'] as num?)?.toDouble() ?? 0,
+                          quotationTotal:
+                              (job['quotation_total'] as num?)?.toDouble() ?? 0,
+                          paymentAmount:
+                              (job['payment_amount'] as num?)?.toDouble() ?? 0,
+                          outstandingBalance:
+                              (job['outstanding_balance'] as num?)
+                                  ?.toDouble() ??
+                              0,
+                          technician: optional(technicianController.text),
+                          repairStartedAt: job['repair_started_at']?.toString(),
+                          repairCompletedAt: job['repair_completed_at']
+                              ?.toString(),
+                          releasedAt: job['released_at']?.toString(),
+                          expectedCompletion: optional(
+                            expectedCompletionController.text,
+                          ),
+                          completedAt: job['completed_at']?.toString(),
+                          notes: optional(notesController.text),
+                        );
+                      } else if (createNewCustomer) {
+                        await LocalDatabase.addRepairJobWithNewCustomer(
+                          customerName: customerNameController.text.trim(),
+                          customerPhone: customerPhoneController.text.trim(),
+                          customerEmail: optional(customerEmailController.text),
+                          customerAddress: optional(
+                            customerAddressController.text,
+                          ),
+                          deviceBrand: brandController.text.trim(),
+                          deviceModel: modelController.text.trim(),
+                          imei: optional(imeiController.text),
+                          problemDescription: problemController.text.trim(),
+                          diagnosis: optional(diagnosisController.text),
+                          status: status,
+                          estimatedCost: double.parse(
+                            estimatedCostController.text,
+                          ),
+                          technician: optional(technicianController.text),
+                          expectedCompletion: optional(
+                            expectedCompletionController.text,
+                          ),
+                          notes: optional(notesController.text),
+                        );
+                      } else {
+                        await LocalDatabase.addRepairJob(
+                          customerId: selectedCustomerId!,
+                          deviceBrand: brandController.text.trim(),
+                          deviceModel: modelController.text.trim(),
+                          imei: optional(imeiController.text),
+                          problemDescription: problemController.text.trim(),
+                          diagnosis: optional(diagnosisController.text),
+                          status: status,
+                          estimatedCost: double.parse(
+                            estimatedCostController.text,
+                          ),
+                          technician: optional(technicianController.text),
+                          expectedCompletion: optional(
+                            expectedCompletionController.text,
+                          ),
+                          notes: optional(notesController.text),
+                        );
+                      }
 
-                      if (!mounted) return;
+                      if (!dialogContext.mounted) return;
 
                       Navigator.pop(dialogContext);
                       await _loadRepairJobs();
@@ -314,7 +541,7 @@ class _RepairJobsScreenState extends State<RepairJobsScreen> {
 
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                          content: Text('Repair job created successfully.'),
+                          content: Text('Repair job saved successfully.'),
                         ),
                       );
                     } catch (e) {
@@ -336,6 +563,10 @@ class _RepairJobsScreenState extends State<RepairJobsScreen> {
       },
     );
 
+    customerNameController.dispose();
+    customerPhoneController.dispose();
+    customerEmailController.dispose();
+    customerAddressController.dispose();
     brandController.dispose();
     modelController.dispose();
     imeiController.dispose();
@@ -344,6 +575,7 @@ class _RepairJobsScreenState extends State<RepairJobsScreen> {
     technicianController.dispose();
     expectedCompletionController.dispose();
     notesController.dispose();
+    estimatedCostController.dispose();
   }
 
   Color _statusColor(String status) {
@@ -380,6 +612,40 @@ class _RepairJobsScreenState extends State<RepairJobsScreen> {
 
       default:
         return const Color(0xFF64748B);
+    }
+  }
+
+  Future<void> _deleteRepairJob(int id) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete repair job?'),
+        content: const Text(
+          'This repair and its linked payment records will be deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await LocalDatabase.deleteRepairJob(id);
+      if (mounted) await _loadRepairJobs();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to delete repair job: $e')),
+      );
     }
   }
 
@@ -573,38 +839,73 @@ class _RepairJobsScreenState extends State<RepairJobsScreen> {
             ),
           ),
 
-          trailing: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: statusColor.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  status,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: statusColor,
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      status,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: statusColor,
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(height: 5),
+                  Text(
+                    formatCurrency((cost as num).toDouble()),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF475569),
+                    ),
+                  ),
+                ],
               ),
-
-              const SizedBox(height: 5),
-
-              Text(
-                '₱${cost.toStringAsFixed(2)}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF475569),
-                ),
+              PopupMenuButton<String>(
+                tooltip: 'Repair actions',
+                onSelected: (value) {
+                  if (value == 'edit') {
+                    _showAddRepairJobDialog(job: job);
+                  } else if (value == 'delete') {
+                    _deleteRepairJob(id as int);
+                  }
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem(
+                    value: 'edit',
+                    child: Row(
+                      children: [
+                        Icon(Icons.edit_outlined),
+                        SizedBox(width: 8),
+                        Text('Edit'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Row(
+                      children: [
+                        Icon(Icons.delete_outline),
+                        SizedBox(width: 8),
+                        Text('Delete'),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

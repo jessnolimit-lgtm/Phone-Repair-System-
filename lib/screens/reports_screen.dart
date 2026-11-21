@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../database/local_database.dart';
+import '../utils/formatting.dart';
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key});
@@ -67,8 +68,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return 0;
   }
 
+  String _count(String key) => formatNumber(_integer(key));
+
   String _money(String key) {
-    return '₱${_number(key).toStringAsFixed(2)}';
+    return formatCurrency(_number(key));
   }
 
   @override
@@ -185,7 +188,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               width: cardWidth,
               child: _summaryCard(
                 title: 'Total Repairs',
-                value: '${_integer('repair_count')}',
+                value: _count('repair_count'),
                 icon: Icons.build_outlined,
                 description: 'All repair jobs',
               ),
@@ -195,7 +198,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               width: cardWidth,
               child: _summaryCard(
                 title: 'Completed',
-                value: '${_integer('completed_count')}',
+                value: _count('completed_count'),
                 icon: Icons.check_circle_outline,
                 description: 'Completed or released',
               ),
@@ -353,7 +356,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ),
 
             Text(
-              '$value',
+              formatNumber(value),
               style: const TextStyle(
                 fontWeight: FontWeight.w800,
                 color: Color(0xFF0F172A),
@@ -396,7 +399,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
           _infoRow(
             'Recorded Payments',
-            '${_integer('repair_count')} repair records',
+            '${_count('repair_count')} repair records',
             Icons.receipt_long_outlined,
           ),
         ],
@@ -417,7 +420,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               children: [
                 _inventoryBox(
                   'Inventory Items',
-                  '${_integer('inventory_count')}',
+                  _count('inventory_count'),
                   Icons.inventory_2_outlined,
                 ),
 
@@ -425,7 +428,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
                 _inventoryBox(
                   'Low Stock',
-                  '${_integer('low_stock_count')}',
+                  _count('low_stock_count'),
                   Icons.warning_amber_outlined,
                 ),
 
@@ -445,7 +448,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               Expanded(
                 child: _inventoryBox(
                   'Inventory Items',
-                  '${_integer('inventory_count')}',
+                  _count('inventory_count'),
                   Icons.inventory_2_outlined,
                 ),
               ),
@@ -455,7 +458,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               Expanded(
                 child: _inventoryBox(
                   'Low Stock',
-                  '${_integer('low_stock_count')}',
+                  _count('low_stock_count'),
                   Icons.warning_amber_outlined,
                 ),
               ),
@@ -535,7 +538,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         children: [
           _infoRow(
             'Total Quotations',
-            '$quotations',
+            formatNumber(quotations),
             Icons.description_outlined,
           ),
 
@@ -543,7 +546,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
           _infoRow(
             'Approved Quotations',
-            '$approved',
+            formatNumber(approved),
             Icons.check_circle_outline,
           ),
 

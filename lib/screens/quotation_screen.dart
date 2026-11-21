@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../database/local_database.dart';
+import '../utils/formatting.dart';
 
 class QuotationScreen extends StatefulWidget {
   const QuotationScreen({super.key});
@@ -11,6 +12,7 @@ class QuotationScreen extends StatefulWidget {
 class _QuotationScreenState extends State<QuotationScreen> {
   List<Map<String, dynamic>> _quotations = [];
   bool _isLoading = true;
+  int _validityDays = 7;
 
   @override
   void initState() {
@@ -25,11 +27,17 @@ class _QuotationScreenState extends State<QuotationScreen> {
 
     try {
       final quotations = await LocalDatabase.getQuotations();
+      final configuredDays =
+          int.tryParse(
+            await LocalDatabase.getSetting('quotation_validity_days') ?? '',
+          ) ??
+          7;
 
       if (!mounted) return;
 
       setState(() {
         _quotations = quotations;
+        _validityDays = configuredDays > 0 ? configuredDays : 7;
         _isLoading = false;
       });
     } catch (e) {
@@ -60,7 +68,7 @@ class _QuotationScreenState extends State<QuotationScreen> {
       context: context,
       builder: (dialogContext) {
         return StatefulBuilder(
-          builder: (context, setDialogState) {
+          builder: (dialogContext, setDialogState) {
             return AlertDialog(
               title: const Text('New Quotation'),
               content: SizedBox(
@@ -226,7 +234,7 @@ class _QuotationScreenState extends State<QuotationScreen> {
                       status: status,
                     );
 
-                    if (!mounted) return;
+                    if (!dialogContext.mounted) return;
 
                     Navigator.pop(dialogContext);
 
@@ -314,6 +322,111 @@ class _QuotationScreenState extends State<QuotationScreen> {
       default:
         return Colors.orange;
     }
+  }
+
+  DateTime? _issuedAt(Map<String, dynamic> quotation) {
+    final value = quotation['created_at']?.toString();
+    return value == null ? null : DateTime.tryParse(value);
+  }
+
+  DateTime? _validUntil(Map<String, dynamic> quotation) {
+    final issuedAt = _issuedAt(quotation);
+    return issuedAt?.add(Duration(days: _validityDays));
+  }
+
+  bool _isExpired(Map<String, dynamic> quotation) {
+    final validUntil = _validUntil(quotation);
+    if (validUntil == null) return true;
+    final endOfValidity = DateTime(
+      validUntil.year,
+      validUntil.month,
+      validUntil.day,
+      23,
+      59,
+      59,
+    );
+    return DateTime.now().isAfter(endOfValidity);
+  }
+
+  String _dateLabel(DateTime? date) {
+    if (date == null) return '—';
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-'
+        '${date.day.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _showQuotationDetails(Map<String, dynamic> quotation) async {
+    final issuedAt = _issuedAt(quotation);
+    final validUntil = _validUntil(quotation);
+    final expired = _isExpired(quotation);
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Quotation Details'),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _detailRow(
+                'Customer',
+                quotation['customer_name']?.toString() ?? '',
+              ),
+              _detailRow('Device', quotation['device']?.toString() ?? ''),
+              _detailRow('Issue date', _dateLabel(issuedAt)),
+              _detailRow('Valid until', _dateLabel(validUntil)),
+              _detailRow(
+                'Validity',
+                expired ? 'Expired' : 'Valid',
+                valueColor: expired ? Colors.red : Colors.green,
+              ),
+              _detailRow(
+                'Total',
+                formatCurrency((quotation['total'] as num?)?.toDouble() ?? 0),
+              ),
+              _detailRow('Status', quotation['status']?.toString() ?? ''),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value, {Color? valueColor}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 110,
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: Color(0xFF64748B),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                color: valueColor ?? const Color(0xFF0F172A),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -457,6 +570,9 @@ class _QuotationScreenState extends State<QuotationScreen> {
                 DataCell(Text('-')),
                 DataCell(Text('-')),
                 DataCell(Text('-')),
+                DataCell(Text('-')),
+                DataCell(Text('-')),
+                DataCell(Text('-')),
               ],
             ),
           ]
@@ -469,13 +585,35 @@ class _QuotationScreenState extends State<QuotationScreen> {
             final status =
                 quotation['status']?.toString() ?? 'Waiting for Approval';
             final statusColor = _statusColor(status);
+            final expired = _isExpired(quotation);
+            final issuedAt = _issuedAt(quotation);
+            final validUntil = _validUntil(quotation);
 
             return DataRow(
               cells: [
-                DataCell(Text(customer)),
+                DataCell(
+                  InkWell(
+                    onTap: () => _showQuotationDetails(quotation),
+                    child: Text(
+                      customer,
+                      style: const TextStyle(color: Color(0xFF2563EB)),
+                    ),
+                  ),
+                ),
                 DataCell(Text(device)),
                 DataCell(Text(problem)),
-                DataCell(Text('₱${total.toStringAsFixed(2)}')),
+                DataCell(Text(formatCurrency(total))),
+                DataCell(Text(_dateLabel(issuedAt))),
+                DataCell(Text(_dateLabel(validUntil))),
+                DataCell(
+                  Text(
+                    expired ? 'Expired' : 'Valid',
+                    style: TextStyle(
+                      color: expired ? Colors.red : Colors.green,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
                 DataCell(
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -483,7 +621,7 @@ class _QuotationScreenState extends State<QuotationScreen> {
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: statusColor.withOpacity(0.10),
+                      color: statusColor.withValues(alpha: 0.10),
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
@@ -570,6 +708,9 @@ class _QuotationScreenState extends State<QuotationScreen> {
             DataColumn(label: Text('Device')),
             DataColumn(label: Text('Problem')),
             DataColumn(label: Text('Total')),
+            DataColumn(label: Text('Issue Date')),
+            DataColumn(label: Text('Valid Until')),
+            DataColumn(label: Text('Validity')),
             DataColumn(label: Text('Status')),
             DataColumn(label: Text('Actions')),
           ],

@@ -15,6 +15,83 @@ class LocalDatabase {
     return _database!;
   }
 
+  static Future<void> _ensureLatestPaymentsSchema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quotation_id INTEGER,
+        customer_name TEXT NOT NULL,
+        amount REAL NOT NULL,
+        payment_method TEXT NOT NULL,
+        status TEXT NOT NULL,
+        reference_number TEXT,
+        created_at TEXT NOT NULL,
+        repair_id INTEGER REFERENCES repair_jobs(id) ON DELETE CASCADE
+      )
+    ''');
+
+    final columns = await db.rawQuery('PRAGMA table_info(payments)');
+    if (!columns.any((column) => column['name'] == 'repair_id')) {
+      await db.execute(
+        'ALTER TABLE payments ADD COLUMN repair_id INTEGER REFERENCES repair_jobs(id) ON DELETE CASCADE',
+      );
+    }
+  }
+
+  static Future<int> addRepairJobWithNewCustomer({
+    required String customerName,
+    required String customerPhone,
+    String? customerEmail,
+    String? customerAddress,
+    required String deviceBrand,
+    required String deviceModel,
+    String? imei,
+    required String problemDescription,
+    String? diagnosis,
+    required String status,
+    double estimatedCost = 0,
+    String? technician,
+    String? expectedCompletion,
+    String? notes,
+  }) async {
+    final db = await database;
+
+    return db.transaction((txn) async {
+      final matches = await txn.query(
+        'customers',
+        columns: ['id'],
+        where: 'name = ? COLLATE NOCASE AND phone = ?',
+        whereArgs: [customerName.trim(), customerPhone.trim()],
+        limit: 1,
+      );
+      final customerId = matches.isNotEmpty
+          ? matches.first['id'] as int
+          : await txn.insert('customers', {
+              'name': customerName.trim(),
+              'phone': customerPhone.trim(),
+              'email': customerEmail,
+              'address': customerAddress,
+              'created_at': DateTime.now().toIso8601String(),
+            });
+
+      return txn.insert('repair_jobs', {
+        'customer_id': customerId,
+        'device_brand': deviceBrand,
+        'device_model': deviceModel,
+        'imei': imei,
+        'problem_description': problemDescription,
+        'diagnosis': diagnosis,
+        'status': status,
+        'estimated_cost': estimatedCost,
+        'outstanding_balance': estimatedCost,
+        'received_at': DateTime.now().toIso8601String(),
+        'technician': technician,
+        'expected_completion': expectedCompletion,
+        'notes': notes,
+      });
+    });
+  }
+
   static Future<void> _ensureLatestRepairJobsSchema(Database db) async {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS repair_jobs (
@@ -100,7 +177,7 @@ class LocalDatabase {
     return databaseFactory.openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: 6,
+        version: 7,
 
         // ======================================================
         // NEW DATABASE
@@ -187,7 +264,8 @@ class LocalDatabase {
               payment_method TEXT NOT NULL,
               status TEXT NOT NULL,
               reference_number TEXT,
-              created_at TEXT NOT NULL
+              created_at TEXT NOT NULL,
+              repair_id INTEGER REFERENCES repair_jobs(id) ON DELETE CASCADE
             )
           ''');
         },
@@ -270,6 +348,41 @@ class LocalDatabase {
           if (oldVersion < 6) {
             await _ensureLatestRepairJobsSchema(db);
           }
+
+          if (oldVersion < 7) {
+            await _ensureLatestPaymentsSchema(db);
+            await db.execute('''
+              UPDATE payments
+              SET repair_id = (
+                SELECT id FROM repair_jobs WHERE payment_id = payments.id
+              )
+              WHERE repair_id IS NULL
+            ''');
+            await db.execute('''
+              INSERT INTO payments (
+                customer_name, amount, payment_method, status, created_at, repair_id
+              )
+              SELECT customers.name, repair_jobs.payment_amount, 'Legacy',
+                     CASE WHEN repair_jobs.outstanding_balance <= 0
+                       THEN 'Paid' ELSE 'Partially Paid' END,
+                     repair_jobs.received_at, repair_jobs.id
+              FROM repair_jobs
+              JOIN customers ON customers.id = repair_jobs.customer_id
+              WHERE repair_jobs.payment_amount > 0
+                AND NOT EXISTS (
+                  SELECT 1 FROM payments
+                  WHERE payments.repair_id = repair_jobs.id
+                )
+            ''');
+            await db.execute('''
+              UPDATE repair_jobs
+              SET outstanding_balance = MAX(
+                COALESCE(NULLIF(final_cost, 0), NULLIF(estimated_cost, 0), quotation_total, 0)
+                  - payment_amount,
+                0
+              )
+            ''');
+          }
         },
       ),
     );
@@ -287,12 +400,22 @@ class LocalDatabase {
   }) async {
     final db = await database;
 
-    return await db.insert('customers', {
-      'name': name,
-      'phone': phone,
-      'email': email,
-      'address': address,
-      'created_at': DateTime.now().toIso8601String(),
+    return db.transaction((txn) async {
+      final matches = await txn.query(
+        'customers',
+        columns: ['id'],
+        where: 'name = ? COLLATE NOCASE AND phone = ?',
+        whereArgs: [name.trim(), phone.trim()],
+        limit: 1,
+      );
+      if (matches.isNotEmpty) return matches.first['id'] as int;
+      return txn.insert('customers', {
+        'name': name.trim(),
+        'phone': phone.trim(),
+        'email': email,
+        'address': address,
+        'created_at': DateTime.now().toIso8601String(),
+      });
     });
   }
 
@@ -339,7 +462,18 @@ class LocalDatabase {
   static Future<int> deleteCustomer(int id) async {
     final db = await database;
 
-    return await db.delete('customers', where: 'id = ?', whereArgs: [id]);
+    return await db.transaction((txn) async {
+      await txn.rawDelete(
+        'DELETE FROM payments WHERE repair_id IN (SELECT id FROM repair_jobs WHERE customer_id = ?)',
+        [id],
+      );
+      await txn.delete(
+        'repair_jobs',
+        where: 'customer_id = ?',
+        whereArgs: [id],
+      );
+      return txn.delete('customers', where: 'id = ?', whereArgs: [id]);
+    });
   }
 
   // ==========================================================
@@ -465,7 +599,9 @@ class LocalDatabase {
       'labor_cost': laborCost,
       'quotation_total': quotationTotal,
       'payment_amount': paymentAmount,
-      'outstanding_balance': outstandingBalance,
+      'outstanding_balance': outstandingBalance > 0
+          ? outstandingBalance
+          : estimatedCost,
       'technician': technician,
       'received_at': DateTime.now().toIso8601String(),
       'repair_started_at': repairStartedAt,
@@ -514,6 +650,7 @@ class LocalDatabase {
 
   static Future<int> updateRepairJob({
     required int id,
+    int? customerId,
     required String deviceBrand,
     required String deviceModel,
     String? imei,
@@ -536,32 +673,39 @@ class LocalDatabase {
   }) async {
     final db = await database;
 
-    return await db.update(
+    final values = <String, Object?>{
+      'device_brand': deviceBrand,
+      'device_model': deviceModel,
+      'imei': imei,
+      'problem_description': problemDescription,
+      'diagnosis': diagnosis,
+      'status': status,
+      'estimated_cost': estimatedCost,
+      'final_cost': finalCost,
+      'labor_cost': laborCost,
+      'quotation_total': quotationTotal,
+      'payment_amount': paymentAmount,
+      'outstanding_balance': outstandingBalance,
+      'technician': technician,
+      'repair_started_at': repairStartedAt,
+      'repair_completed_at': repairCompletedAt,
+      'released_at': releasedAt,
+      'expected_completion': expectedCompletion,
+      'completed_at': completedAt,
+      'notes': notes,
+    };
+    if (customerId != null) {
+      values['customer_id'] = customerId;
+    }
+
+    final changed = await db.update(
       'repair_jobs',
-      {
-        'device_brand': deviceBrand,
-        'device_model': deviceModel,
-        'imei': imei,
-        'problem_description': problemDescription,
-        'diagnosis': diagnosis,
-        'status': status,
-        'estimated_cost': estimatedCost,
-        'final_cost': finalCost,
-        'labor_cost': laborCost,
-        'quotation_total': quotationTotal,
-        'payment_amount': paymentAmount,
-        'outstanding_balance': outstandingBalance,
-        'technician': technician,
-        'repair_started_at': repairStartedAt,
-        'repair_completed_at': repairCompletedAt,
-        'released_at': releasedAt,
-        'expected_completion': expectedCompletion,
-        'completed_at': completedAt,
-        'notes': notes,
-      },
+      values,
       where: 'id = ?',
       whereArgs: [id],
     );
+    await _refreshRepairPaymentSummary(db, id);
+    return changed;
   }
 
   static Future<int> updateRepairStatus({
@@ -581,7 +725,10 @@ class LocalDatabase {
   static Future<int> deleteRepairJob(int id) async {
     final db = await database;
 
-    return await db.delete('repair_jobs', where: 'id = ?', whereArgs: [id]);
+    return db.transaction((txn) async {
+      await txn.delete('payments', where: 'repair_id = ?', whereArgs: [id]);
+      return txn.delete('repair_jobs', where: 'id = ?', whereArgs: [id]);
+    });
   }
 
   // ==========================================================
@@ -591,40 +738,97 @@ class LocalDatabase {
   static Future<void> _ensurePaymentsTable() async {
     final db = await database;
 
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS payments (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        quotation_id INTEGER,
-        customer_name TEXT NOT NULL,
-        amount REAL NOT NULL,
-        payment_method TEXT NOT NULL,
-        status TEXT NOT NULL,
-        reference_number TEXT,
-        created_at TEXT NOT NULL
-      )
-    ''');
+    await _ensureLatestPaymentsSchema(db);
+  }
+
+  static Future<void> _refreshRepairPaymentSummary(
+    DatabaseExecutor db,
+    int repairId,
+  ) async {
+    final repairRows = await db.query(
+      'repair_jobs',
+      columns: ['estimated_cost', 'final_cost', 'quotation_total'],
+      where: 'id = ?',
+      whereArgs: [repairId],
+      limit: 1,
+    );
+    if (repairRows.isEmpty) return;
+
+    final repair = repairRows.first;
+    final finalCost = (repair['final_cost'] as num?)?.toDouble() ?? 0;
+    final estimatedCost = (repair['estimated_cost'] as num?)?.toDouble() ?? 0;
+    final quotationTotal = (repair['quotation_total'] as num?)?.toDouble() ?? 0;
+    final totalCost = finalCost > 0
+        ? finalCost
+        : estimatedCost > 0
+        ? estimatedCost
+        : quotationTotal;
+    final paidRows = await db.rawQuery(
+      'SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE repair_id = ?',
+      [repairId],
+    );
+    final paid = (paidRows.first['total'] as num?)?.toDouble() ?? 0;
+    final balance = (totalCost - paid).clamp(0, double.infinity).toDouble();
+    final paymentStatus = paid <= 0
+        ? 'Not Paid'
+        : paid < totalCost
+        ? 'Partially Paid'
+        : 'Paid';
+    final latestPayment = await db.query(
+      'payments',
+      columns: ['id'],
+      where: 'repair_id = ?',
+      whereArgs: [repairId],
+      orderBy: 'created_at DESC, id DESC',
+      limit: 1,
+    );
+
+    await db.update(
+      'repair_jobs',
+      {
+        'payment_id': latestPayment.isEmpty ? null : latestPayment.first['id'],
+        'payment_amount': paid,
+        'outstanding_balance': balance,
+      },
+      where: 'id = ?',
+      whereArgs: [repairId],
+    );
+    await db.update(
+      'payments',
+      {'status': paymentStatus},
+      where: 'repair_id = ?',
+      whereArgs: [repairId],
+    );
   }
 
   static Future<int> addPayment({
     int? quotationId,
+    int? repairId,
     required String customerName,
     required double amount,
     required String paymentMethod,
-    required String status,
+    String status = 'Partially Paid',
     String? referenceNumber,
   }) async {
     await _ensurePaymentsTable();
 
     final db = await database;
 
-    return await db.insert('payments', {
-      'quotation_id': quotationId,
-      'customer_name': customerName,
-      'amount': amount,
-      'payment_method': paymentMethod,
-      'status': status,
-      'reference_number': referenceNumber,
-      'created_at': DateTime.now().toIso8601String(),
+    return db.transaction((txn) async {
+      final id = await txn.insert('payments', {
+        'quotation_id': quotationId,
+        'repair_id': repairId,
+        'customer_name': customerName,
+        'amount': amount,
+        'payment_method': paymentMethod,
+        'status': status,
+        'reference_number': referenceNumber,
+        'created_at': DateTime.now().toIso8601String(),
+      });
+      if (repairId != null) {
+        await _refreshRepairPaymentSummary(txn, repairId);
+      }
+      return id;
     });
   }
 
@@ -633,7 +837,17 @@ class LocalDatabase {
 
     final db = await database;
 
-    return await db.query('payments', orderBy: 'created_at DESC');
+    return db.rawQuery('''
+      SELECT payments.*, repair_jobs.device_brand, repair_jobs.device_model,
+             repair_jobs.estimated_cost, repair_jobs.final_cost,
+             repair_jobs.quotation_total, repair_jobs.outstanding_balance,
+             repair_jobs.payment_amount,
+             customers.name AS linked_customer_name
+      FROM payments
+      LEFT JOIN repair_jobs ON repair_jobs.id = payments.repair_id
+      LEFT JOIN customers ON customers.id = repair_jobs.customer_id
+      ORDER BY payments.created_at DESC
+    ''');
   }
 
   static Future<Map<String, dynamic>?> getPayment(int id) async {
@@ -661,22 +875,44 @@ class LocalDatabase {
     required String paymentMethod,
     required String status,
     String? referenceNumber,
+    int? repairId,
+    String? customerName,
   }) async {
     await _ensurePaymentsTable();
 
     final db = await database;
 
-    return await db.update(
-      'payments',
-      {
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'payments',
+        columns: ['repair_id'],
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      final oldRepairId = rows.isEmpty ? null : rows.first['repair_id'] as int?;
+      final values = <String, Object?>{
         'amount': amount,
         'payment_method': paymentMethod,
         'status': status,
         'reference_number': referenceNumber,
-      },
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+      };
+      if (repairId != null) values['repair_id'] = repairId;
+      if (customerName != null) values['customer_name'] = customerName;
+      final changed = await txn.update(
+        'payments',
+        values,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (oldRepairId != null) {
+        await _refreshRepairPaymentSummary(txn, oldRepairId);
+      }
+      final newRepairId = repairId ?? oldRepairId;
+      if (newRepairId != null && newRepairId != oldRepairId) {
+        await _refreshRepairPaymentSummary(txn, newRepairId);
+      }
+      return changed;
+    });
   }
 
   static Future<int> deletePayment(int id) async {
@@ -684,7 +920,24 @@ class LocalDatabase {
 
     final db = await database;
 
-    return await db.delete('payments', where: 'id = ?', whereArgs: [id]);
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'payments',
+        columns: ['repair_id'],
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      final repairId = rows.isEmpty ? null : rows.first['repair_id'] as int?;
+      final deleted = await txn.delete(
+        'payments',
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (repairId != null) {
+        await _refreshRepairPaymentSummary(txn, repairId);
+      }
+      return deleted;
+    });
   }
 
   // ==========================================================
@@ -875,7 +1128,15 @@ class LocalDatabase {
           await db.rawQuery('''
             SELECT COUNT(*)
             FROM repair_jobs
-            WHERE status IN ('Received', 'Pending', 'In Progress')
+            WHERE status IN (
+              'Received',
+              'Diagnosing',
+              'Waiting for Approval',
+              'Waiting for Parts',
+              'Approved',
+              'In Repair',
+              'Ready for Release'
+            )
             '''),
         ) ??
         0;
@@ -893,7 +1154,7 @@ class LocalDatabase {
     final revenueResult = await db.rawQuery('''
       SELECT COALESCE(SUM(amount), 0) AS total
       FROM payments
-      WHERE status = 'Paid'
+      WHERE status IN ('Paid', 'Partially Paid')
       ''');
 
     final revenue = (revenueResult.first['total'] as num?)?.toDouble() ?? 0;
@@ -984,58 +1245,35 @@ class LocalDatabase {
         (repairsTodayResult.first['total'] as num?)?.toInt() ?? 0;
 
     // ----------------------------------------------------------
-    // AWAITING DIAGNOSIS
+    // Active repair counts use the exact status values exposed by the UI.
     // ----------------------------------------------------------
 
     final awaitingDiagnosisResult = await db.rawQuery('''
       SELECT COUNT(*) AS total
       FROM repair_jobs
-      WHERE LOWER(status) IN (
-        'received',
-        'pending',
-        'diagnosis',
-        'awaiting diagnosis',
-        'diagnosing'
-      )
+      WHERE status = 'Diagnosing'
       ''');
 
-    final awaitingDiagnosis =
-        (awaitingDiagnosisResult.first['total'] as num?)?.toInt() ?? 0;
-
     // ----------------------------------------------------------
-    // IN REPAIR
-    // ----------------------------------------------------------
-
+    final waitingApprovalResult = await db.rawQuery('''
+      SELECT COUNT(*) AS total
+      FROM repair_jobs
+      WHERE status = 'Waiting for Approval'
+      ''');
+    final waitingPartsResult = await db.rawQuery('''
+      SELECT COUNT(*) AS total
+      FROM repair_jobs
+      WHERE status = 'Waiting for Parts'
+      ''');
+    final approvedResult = await db.rawQuery('''
+      SELECT COUNT(*) AS total FROM repair_jobs WHERE status = 'Approved'
+    ''');
     final inRepairResult = await db.rawQuery('''
-      SELECT COUNT(*) AS total
-      FROM repair_jobs
-      WHERE LOWER(status) IN (
-        'repairing',
-        'in repair',
-        'in_progress',
-        'in progress'
-      )
-      ''');
-
-    final inRepair = (inRepairResult.first['total'] as num?)?.toInt() ?? 0;
-
-    // ----------------------------------------------------------
-    // READY FOR PICKUP
-    // ----------------------------------------------------------
-
-    final readyForPickupResult = await db.rawQuery('''
-      SELECT COUNT(*) AS total
-      FROM repair_jobs
-      WHERE LOWER(status) IN (
-        'ready',
-        'ready for pickup',
-        'ready for release',
-        'completed'
-      )
-      ''');
-
-    final readyForPickup =
-        (readyForPickupResult.first['total'] as num?)?.toInt() ?? 0;
+      SELECT COUNT(*) AS total FROM repair_jobs WHERE status = 'In Repair'
+    ''');
+    final readyForReleaseResult = await db.rawQuery('''
+      SELECT COUNT(*) AS total FROM repair_jobs WHERE status = 'Ready for Release'
+    ''');
 
     // ----------------------------------------------------------
     // TODAY'S REVENUE
@@ -1044,7 +1282,7 @@ class LocalDatabase {
     final revenueResult = await db.rawQuery('''
       SELECT COALESCE(SUM(amount), 0) AS total
       FROM payments
-      WHERE LOWER(status) = 'paid'
+      WHERE LOWER(status) IN ('paid', 'partially paid')
       AND DATE(created_at) = DATE('now', 'localtime')
       ''');
 
@@ -1072,9 +1310,16 @@ class LocalDatabase {
 
     return {
       'repairs_today': repairsToday,
-      'awaiting_diagnosis': awaitingDiagnosis,
-      'in_repair': inRepair,
-      'ready_for_pickup': readyForPickup,
+      'awaiting_diagnosis':
+          (awaitingDiagnosisResult.first['total'] as num?)?.toInt() ?? 0,
+      'waiting_for_approval':
+          (waitingApprovalResult.first['total'] as num?)?.toInt() ?? 0,
+      'waiting_for_parts':
+          (waitingPartsResult.first['total'] as num?)?.toInt() ?? 0,
+      'approved': (approvedResult.first['total'] as num?)?.toInt() ?? 0,
+      'in_repair': (inRepairResult.first['total'] as num?)?.toInt() ?? 0,
+      'ready_for_release':
+          (readyForReleaseResult.first['total'] as num?)?.toInt() ?? 0,
       'today_revenue': todayRevenue,
       'recent_repairs': recentRepairs,
     };

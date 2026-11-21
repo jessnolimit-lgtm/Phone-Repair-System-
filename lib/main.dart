@@ -9,16 +9,14 @@ import 'screens/quotation_screen.dart';
 import 'screens/payment_screen.dart';
 import 'screens/reports_screen.dart';
 import 'screens/settings_screen.dart';
+import 'utils/formatting.dart';
 
 const String supabaseUrl = 'https://mfhpnjueeulvoiqwkdoy.supabase.co';
 const String supabaseAnonKey = 'sb_publishable_LrhzcJeTaP8NrD7hellJyQ_bNv_aLKd';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Supabase.initialize(
-    url: supabaseUrl,
-    publishableKey: supabaseAnonKey,
-  );
+  await Supabase.initialize(url: supabaseUrl, publishableKey: supabaseAnonKey);
   runApp(const PhoneRepairApp());
 }
 
@@ -36,6 +34,52 @@ class PhoneRepairApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFF2563EB),
           brightness: Brightness.light,
+        ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: 24,
+          ),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: const Color(0xFFF8FAFC),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 14,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(88, 44),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(72, 44),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
         ),
       ),
       home: Supabase.instance.client.auth.currentSession != null
@@ -101,7 +145,9 @@ class _LoginScreenState extends State<LoginScreen> {
       if (response.user != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Login successful! Welcome back, ${response.user?.email ?? "User"}'),
+            content: Text(
+              'Login successful! Welcome back, ${response.user?.email ?? "User"}',
+            ),
             backgroundColor: const Color(0xFF22C55E),
           ),
         );
@@ -120,15 +166,13 @@ class _LoginScreenState extends State<LoginScreen> {
     } on AuthException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: Colors.redAccent,
-        ),
+        SnackBar(content: Text(e.message), backgroundColor: Colors.redAccent),
       );
     } catch (e) {
       if (!mounted) return;
       String errorMessage = 'An error occurred during authentication.';
-      if (e.toString().contains('SocketException') || e.toString().contains('ClientException')) {
+      if (e.toString().contains('SocketException') ||
+          e.toString().contains('ClientException')) {
         errorMessage = 'Network error. Please check your internet connection.';
       }
       ScaffoldMessenger.of(context).showSnackBar(
@@ -429,6 +473,50 @@ class _DashboardScreenState extends State<DashboardScreen> {
     await _loadDashboard();
   }
 
+  Future<void> _editRepair(int id) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => RepairJobsScreen(editRepairJobId: id),
+      ),
+    );
+    if (mounted) await _loadDashboard();
+  }
+
+  Future<void> _deleteRepair(int id) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete repair job?'),
+        content: const Text(
+          'This repair and its linked payment records will be deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await LocalDatabase.deleteRepairJob(id);
+      if (mounted) await _loadDashboard();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to delete repair job: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final recentRepairs =
@@ -666,7 +754,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             DashboardStatCard(
                               width: cardWidth,
                               title: 'Repairs Today',
-                              value: '${_getInt('repairs_today')}',
+                              value: formatNumber(_getInt('repairs_today')),
                               icon: Icons.phone_android,
                               iconBackground: const Color(0xFFEFF6FF),
                               iconColor: const Color(0xFF2563EB),
@@ -675,7 +763,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             DashboardStatCard(
                               width: cardWidth,
                               title: 'Diagnosing',
-                              value: '${_getInt('awaiting_diagnosis')}',
+                              value: formatNumber(
+                                _getInt('awaiting_diagnosis'),
+                              ),
                               icon: Icons.search,
                               iconBackground: const Color(0xFFFFF7ED),
                               iconColor: const Color(0xFFEA580C),
@@ -683,8 +773,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
                             DashboardStatCard(
                               width: cardWidth,
+                              title: 'Waiting for Approval',
+                              value: formatNumber(
+                                _getInt('waiting_for_approval'),
+                              ),
+                              icon: Icons.hourglass_top_outlined,
+                              iconBackground: const Color(0xFFFFF7ED),
+                              iconColor: const Color(0xFFD97706),
+                            ),
+
+                            DashboardStatCard(
+                              width: cardWidth,
+                              title: 'Waiting for Parts',
+                              value: formatNumber(_getInt('waiting_for_parts')),
+                              icon: Icons.inventory_2_outlined,
+                              iconBackground: const Color(0xFFF5F3FF),
+                              iconColor: const Color(0xFF7C3AED),
+                            ),
+
+                            DashboardStatCard(
+                              width: cardWidth,
+                              title: 'Approved',
+                              value: formatNumber(_getInt('approved')),
+                              icon: Icons.thumb_up_alt_outlined,
+                              iconBackground: const Color(0xFFEFF6FF),
+                              iconColor: const Color(0xFF0891B2),
+                            ),
+
+                            DashboardStatCard(
+                              width: cardWidth,
                               title: 'In Repair',
-                              value: '${_getInt('in_repair')}',
+                              value: formatNumber(_getInt('in_repair')),
                               icon: Icons.build_outlined,
                               iconBackground: const Color(0xFFF5F3FF),
                               iconColor: const Color(0xFF7C3AED),
@@ -693,7 +812,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             DashboardStatCard(
                               width: cardWidth,
                               title: 'Ready for Release',
-                              value: '${_getInt('ready_for_pickup')}',
+                              value: formatNumber(_getInt('ready_for_release')),
                               icon: Icons.check_circle_outline,
                               iconBackground: const Color(0xFFF0FDF4),
                               iconColor: const Color(0xFF16A34A),
@@ -714,7 +833,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
                               const SizedBox(height: 20),
 
-                              RecentRepairsCard(repairs: recentRepairs),
+                              RecentRepairsCard(
+                                repairs: recentRepairs,
+                                onEdit: _editRepair,
+                                onDelete: _deleteRepair,
+                              ),
                             ],
                           );
                         }
@@ -731,7 +854,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             const SizedBox(width: 20),
 
                             Expanded(
-                              child: RecentRepairsCard(repairs: recentRepairs),
+                              child: RecentRepairsCard(
+                                repairs: recentRepairs,
+                                onEdit: _editRepair,
+                                onDelete: _deleteRepair,
+                              ),
                             ),
                           ],
                         );
@@ -858,7 +985,7 @@ class RevenueCard extends StatelessWidget {
             const SizedBox(height: 8),
 
             Text(
-              '₱${revenue.toStringAsFixed(2)}',
+              formatCurrency(revenue),
               style: const TextStyle(
                 fontSize: 32,
                 fontWeight: FontWeight.w800,
@@ -918,8 +1045,15 @@ class RevenueCard extends StatelessWidget {
 
 class RecentRepairsCard extends StatelessWidget {
   final List<dynamic> repairs;
+  final ValueChanged<int>? onEdit;
+  final ValueChanged<int>? onDelete;
 
-  const RecentRepairsCard({super.key, required this.repairs});
+  const RecentRepairsCard({
+    super.key,
+    required this.repairs,
+    this.onEdit,
+    this.onDelete,
+  });
 
   Color _statusColor(String status) {
     switch (status.toLowerCase()) {
@@ -1000,6 +1134,10 @@ class RecentRepairsCard extends StatelessWidget {
                       device: device.isEmpty ? 'Unknown device' : device,
                       status: status.toString(),
                       statusColor: _statusColor(status.toString()),
+                      onEdit: onEdit == null ? null : () => onEdit!(id as int),
+                      onDelete: onDelete == null
+                          ? null
+                          : () => onDelete!(id as int),
                     ),
 
                     if (index < repairs.length - 1) const Divider(height: 24),
@@ -1022,6 +1160,8 @@ class RepairRow extends StatelessWidget {
   final String device;
   final String status;
   final Color statusColor;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
 
   const RepairRow({
     super.key,
@@ -1029,6 +1169,8 @@ class RepairRow extends StatelessWidget {
     required this.device,
     required this.status,
     required this.statusColor,
+    this.onEdit,
+    this.onDelete,
   });
 
   @override
@@ -1093,6 +1235,36 @@ class RepairRow extends StatelessWidget {
             ),
           ),
         ),
+        if (onEdit != null || onDelete != null)
+          PopupMenuButton<String>(
+            tooltip: 'Repair actions',
+            onSelected: (value) {
+              if (value == 'edit') onEdit?.call();
+              if (value == 'delete') onDelete?.call();
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'edit',
+                child: Row(
+                  children: [
+                    Icon(Icons.edit_outlined),
+                    SizedBox(width: 8),
+                    Text('Edit'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'delete',
+                child: Row(
+                  children: [
+                    Icon(Icons.delete_outline),
+                    SizedBox(width: 8),
+                    Text('Delete'),
+                  ],
+                ),
+              ),
+            ],
+          ),
       ],
     );
   }

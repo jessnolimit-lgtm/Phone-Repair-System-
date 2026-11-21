@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../database/local_database.dart';
+import '../utils/formatting.dart';
 
 class InventoryScreen extends StatefulWidget {
   const InventoryScreen({super.key});
@@ -219,7 +220,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       : supplierController.text.trim(),
                 );
 
-                if (!mounted) return;
+                if (!dialogContext.mounted) return;
 
                 Navigator.pop(dialogContext);
 
@@ -461,11 +462,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '$quantity pcs',
+                    '${formatNumber(quantity)} pcs',
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   Text(
-                    '₱${(sellingPrice as num).toDouble().toStringAsFixed(2)}',
+                    formatCurrency((sellingPrice as num).toDouble()),
                     style: const TextStyle(
                       color: Color(0xFF64748B),
                       fontSize: 12,

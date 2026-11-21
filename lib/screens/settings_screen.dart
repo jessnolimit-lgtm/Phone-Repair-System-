@@ -75,74 +75,88 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveSettings() async {
+    final validityDays = int.tryParse(_quotationValidityController.text.trim());
+    if (validityDays == null || validityDays <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Quotation validity must be a positive number of days.',
+          ),
+        ),
+      );
+      return;
+    }
+
     setState(() {
       _isSaving = true;
     });
 
-    await LocalDatabase.saveSetting(
-      'shop_name',
-      _shopNameController.text.trim(),
-    );
+    try {
+      await LocalDatabase.saveSetting(
+        'shop_name',
+        _shopNameController.text.trim(),
+      );
+      await LocalDatabase.saveSetting(
+        'shop_address',
+        _addressController.text.trim(),
+      );
+      await LocalDatabase.saveSetting(
+        'shop_phone',
+        _phoneController.text.trim(),
+      );
+      await LocalDatabase.saveSetting(
+        'shop_email',
+        _emailController.text.trim(),
+      );
+      await LocalDatabase.saveSetting(
+        'default_labor',
+        _laborController.text.trim(),
+      );
+      await LocalDatabase.saveSetting(
+        'warranty_days',
+        _warrantyController.text.trim(),
+      );
+      await LocalDatabase.saveSetting(
+        'default_completion_days',
+        _completionController.text.trim(),
+      );
+      await LocalDatabase.saveSetting(
+        'quotation_validity_days',
+        validityDays.toString(),
+      );
+      await LocalDatabase.saveSetting(
+        'low_stock_threshold',
+        _lowStockController.text.trim(),
+      );
+      await LocalDatabase.saveSetting('currency', _currency);
+      await LocalDatabase.saveSetting('theme', _theme);
+      await LocalDatabase.saveSetting(
+        'low_stock_warning',
+        _lowStockWarning.toString(),
+      );
+      await LocalDatabase.saveSetting(
+        'include_cancelled',
+        _includeCancelled.toString(),
+      );
+      await LocalDatabase.saveSetting(
+        'notifications',
+        _notifications.toString(),
+      );
 
-    await LocalDatabase.saveSetting(
-      'shop_address',
-      _addressController.text.trim(),
-    );
-
-    await LocalDatabase.saveSetting('shop_phone', _phoneController.text.trim());
-
-    await LocalDatabase.saveSetting('shop_email', _emailController.text.trim());
-
-    await LocalDatabase.saveSetting(
-      'default_labor',
-      _laborController.text.trim(),
-    );
-
-    await LocalDatabase.saveSetting(
-      'warranty_days',
-      _warrantyController.text.trim(),
-    );
-
-    await LocalDatabase.saveSetting(
-      'default_completion_days',
-      _completionController.text.trim(),
-    );
-
-    await LocalDatabase.saveSetting(
-      'quotation_validity_days',
-      _quotationValidityController.text.trim(),
-    );
-
-    await LocalDatabase.saveSetting(
-      'low_stock_threshold',
-      _lowStockController.text.trim(),
-    );
-
-    await LocalDatabase.saveSetting('currency', _currency);
-
-    await LocalDatabase.saveSetting('theme', _theme);
-
-    await LocalDatabase.saveSetting(
-      'low_stock_warning',
-      _lowStockWarning.toString(),
-    );
-
-    await LocalDatabase.saveSetting(
-      'include_cancelled',
-      _includeCancelled.toString(),
-    );
-
-    await LocalDatabase.saveSetting('notifications', _notifications.toString());
-
-    if (!mounted) return;
-
-    setState(() {
-      _isSaving = false;
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Settings saved successfully.')),
-    );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Settings saved successfully.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to save settings: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   void _showAboutDialog() {
