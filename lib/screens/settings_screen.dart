@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../database/local_database.dart';
+import '../utils/formatting.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -129,6 +130,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _lowStockController.text.trim(),
       );
       await LocalDatabase.saveSetting('currency', _currency);
+      AppFormatting.currencyCode = _currency;
       await LocalDatabase.saveSetting('theme', _theme);
       await LocalDatabase.saveSetting(
         'low_stock_warning',
@@ -662,14 +664,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const SizedBox(height: 16),
 
                       OutlinedButton.icon(
-                        onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Database backup/export will be available in the next backup module.',
-                              ),
-                            ),
-                          );
+                        onPressed: () async {
+                          try {
+                            final path = await LocalDatabase.backupDatabase();
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Backup saved to $path')),
+                            );
+                          } catch (error) {
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Backup failed: $error')),
+                            );
+                          }
                         },
                         icon: const Icon(Icons.backup_outlined),
                         label: const Text('Backup Database'),

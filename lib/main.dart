@@ -17,6 +17,8 @@ const String supabaseAnonKey = 'sb_publishable_LrhzcJeTaP8NrD7hellJyQ_bNv_aLKd';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(url: supabaseUrl, publishableKey: supabaseAnonKey);
+  AppFormatting.currencyCode =
+      await LocalDatabase.getSetting('currency') ?? 'PHP';
   runApp(const PhoneRepairApp());
 }
 

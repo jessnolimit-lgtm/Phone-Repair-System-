@@ -1,3 +1,14 @@
+class AppFormatting {
+  AppFormatting._();
+
+  static String currencyCode = 'PHP';
+
+  static String get currencySymbol => switch (currencyCode) {
+    'USD' => r'$',
+    _ => '\u20B1',
+  };
+}
+
 String formatNumber(num value, {int decimalDigits = 0}) {
   final fixed = value.toStringAsFixed(decimalDigits);
   final parts = fixed.split('.');
@@ -12,4 +23,11 @@ String formatNumber(num value, {int decimalDigits = 0}) {
       '${parts.length > 1 ? '.${parts[1]}' : ''}';
 }
 
-String formatCurrency(num value) => '₱${formatNumber(value, decimalDigits: 2)}';
+String formatCurrency(num value, {String? currency}) {
+  final code = currency ?? AppFormatting.currencyCode;
+  final symbol = switch (code) {
+    'USD' => r'$',
+    _ => '\u20B1',
+  };
+  return '$symbol${formatNumber(value, decimalDigits: 2)}';
+}

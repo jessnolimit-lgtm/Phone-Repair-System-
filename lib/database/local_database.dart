@@ -1100,16 +1100,39 @@ class LocalDatabase {
         row['setting_key'].toString(): row['setting_value'].toString(),
     };
   }
+
+  static Future<String> backupDatabase() async {
+    final db = await database;
+    final source = File(db.path);
+    if (!await source.exists()) {
+      throw StateError('The local database file could not be found.');
+    }
+
+    final backupDirectory = Directory('${source.parent.path}\\backups');
+    await backupDirectory.create(recursive: true);
+    final now = DateTime.now();
+    String twoDigits(int value) => value.toString().padLeft(2, '0');
+    final stamp = '${now.year}${twoDigits(now.month)}${twoDigits(now.day)}'
+        '_${twoDigits(now.hour)}${twoDigits(now.minute)}${twoDigits(now.second)}';
+    final destination = File('${backupDirectory.path}\\phonefix_$stamp.db');
+
+    await db.rawQuery('PRAGMA wal_checkpoint(FULL)');
+    await source.copy(destination.path);
+    return destination.path;
+  }
+
   // ==========================================================
   // REPORT / ANALYTICS OPERATIONS
   // ==========================================================
 
   static Future<Map<String, dynamic>> getReportSummary() async {
     final db = await database;
+    final includeCancelled = await getSetting('include_cancelled') == 'true';
+    final repairFilter = includeCancelled ? '' : " WHERE status != 'Cancelled'";
 
     final repairCount =
         Sqflite.firstIntValue(
-          await db.rawQuery('SELECT COUNT(*) FROM repair_jobs'),
+          await db.rawQuery('SELECT COUNT(*) FROM repair_jobs$repairFilter'),
         ) ??
         0;
 
@@ -1152,9 +1175,11 @@ class LocalDatabase {
         0;
 
     final revenueResult = await db.rawQuery('''
-      SELECT COALESCE(SUM(amount), 0) AS total
+      SELECT COALESCE(SUM(payments.amount), 0) AS total
       FROM payments
-      WHERE status IN ('Paid', 'Partially Paid')
+      LEFT JOIN repair_jobs ON repair_jobs.id = payments.repair_id
+      WHERE payments.status IN ('Paid', 'Partially Paid')
+      ${includeCancelled ? '' : "AND (payments.repair_id IS NULL OR repair_jobs.status != 'Cancelled')"}
       ''');
 
     final revenue = (revenueResult.first['total'] as num?)?.toDouble() ?? 0;
@@ -1162,6 +1187,7 @@ class LocalDatabase {
     final outstandingResult = await db.rawQuery('''
       SELECT COALESCE(SUM(outstanding_balance), 0) AS total
       FROM repair_jobs
+      ${includeCancelled ? '' : "WHERE status != 'Cancelled'"}
       ''');
 
     final outstanding =
@@ -1212,6 +1238,7 @@ class LocalDatabase {
 
     return {
       'repair_count': repairCount,
+      'include_cancelled': includeCancelled,
       'completed_count': completedCount,
       'pending_count': pendingCount,
       'cancelled_count': cancelledCount,

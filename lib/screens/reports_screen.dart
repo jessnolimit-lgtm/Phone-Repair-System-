@@ -74,6 +74,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return formatCurrency(_number(key));
   }
 
+  bool get _includeCancelled => _report['include_cancelled'] == true;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -190,7 +192,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 title: 'Total Repairs',
                 value: _count('repair_count'),
                 icon: Icons.build_outlined,
-                description: 'All repair jobs',
+                description: _includeCancelled
+                    ? 'Includes cancelled jobs'
+                    : 'Excludes cancelled jobs',
               ),
             ),
 
@@ -292,7 +296,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   Widget _buildRepairStatus() {
-    final total = _integer('repair_count');
+    final total = _integer('repair_count') +
+        (_includeCancelled ? 0 : _integer('cancelled_count'));
 
     return _sectionCard(
       title: 'Repair Status',

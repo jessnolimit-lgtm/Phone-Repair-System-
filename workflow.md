@@ -74,8 +74,10 @@ payment status. The amount must be greater than zero. Methods include Cash,
 GCash, Bank Transfer, and Card; statuses include Paid, Partially Paid, and
 Unpaid. A reference number is optional.
 
-Use a separate payment record for each transaction. The report's revenue
-figures count payments marked **Paid**.
+Use a separate payment record for each transaction. A payment can optionally
+be linked to a repair job; linked payment totals update that job's paid amount
+and outstanding balance. Report revenue includes paid and partially paid
+transactions.
 
 ### 5. Track parts and stock
 
@@ -92,7 +94,8 @@ their reorder level. Update quantities when stock changes.
 - **Reports** summarizes repair counts and statuses, paid revenue,
   outstanding balances, quotation and approval counts, inventory counts,
   low-stock items, and inventory value based on quantity multiplied by cost
-  price.
+  price. **Include Cancelled Repairs** controls whether cancelled repairs
+  affect repair totals, related payments, and outstanding balances.
 - **Settings** stores shop details and preferences such as currency, theme,
   default labor, warranty days, default completion days, quotation validity,
   and low-stock warning options.
@@ -108,15 +111,16 @@ The screens currently manage related but separate records:
   create a repair job.
 - A repair job is linked to a customer record, but the repair-job form does
   not select or link a quotation.
-- A payment is recorded with a customer name as text; the payment form does
-  not select or link a quotation or repair job.
+- A payment can be linked to a repair job, but it does not select a quotation.
+- Payments without a linked repair job are standalone records and do not
+  affect a repair job's balance.
 - Inventory quantities are maintained manually; creating a quotation,
   repair job, or payment does not deduct parts from stock.
 
-So, for a typical repair, staff should manually keep the customer name,
-quotation, repair job, and payment consistent across their respective screens.
-The app does not automatically calculate a job balance from payment records or
-move a job's status when a quotation is approved or a payment is entered.
+So, for a typical repair, staff should manually keep the quotation and repair
+job consistent. Link each payment to the repair job when recording it. The app
+does not create a repair job when a quotation is approved or change a job's
+status when a quotation is approved or a payment is entered.
 
 ## Data storage and code map
 
@@ -125,8 +129,11 @@ move a job's status when a quotation is approved or a payment is entered.
 - On Windows, the database is stored at
   `%LOCALAPPDATA%\PhoneFix\phonefix.db`. Keep this file safe; deleting it
   removes the locally stored shop records.
+- The Settings backup action saves a timestamped copy in
+  `%LOCALAPPDATA%\PhoneFix\backups`.
 - Database schema updates are versioned in `lib/database/local_database.dart`.
 - `lib/main.dart` initializes the app, handles sign-in, and provides the
   dashboard and navigation drawer.
 - `lib/screens/` contains the individual module screens.
-- `lib/models/customer.dart` maps customer rows between SQLite and Dart.
+- `lib/models/` contains consistent typed models for customers, repair jobs,
+  quotations, payments, and inventory items.

@@ -1,12 +1,14 @@
+import 'model_values.dart';
+
 class Customer {
   final int? id;
   final String name;
   final String phone;
   final String? email;
   final String? address;
-  final String createdAt;
+  final DateTime createdAt;
 
-  Customer({
+  const Customer({
     this.id,
     required this.name,
     required this.phone,
@@ -15,19 +17,15 @@ class Customer {
     required this.createdAt,
   });
 
-  // Convert database data → Customer object
-  factory Customer.fromMap(Map<String, dynamic> map) {
-    return Customer(
-      id: map['id'] as int?,
-      name: map['name'] as String,
-      phone: map['phone'] as String,
-      email: map['email'] as String?,
-      address: map['address'] as String?,
-      createdAt: map['created_at'] as String,
-    );
-  }
+  factory Customer.fromMap(Map<String, dynamic> map) => Customer(
+    id: map['id'] == null ? null : intFromMap(map['id']),
+    name: map['name']?.toString() ?? '',
+    phone: map['phone']?.toString() ?? '',
+    email: nullableStringFromMap(map['email']),
+    address: nullableStringFromMap(map['address']),
+    createdAt: dateTimeFromMap(map['created_at']),
+  );
 
-  // Convert Customer object → database data
   Map<String, dynamic> toMap() {
     return {
       'id': id,
@@ -35,7 +33,7 @@ class Customer {
       'phone': phone,
       'email': email,
       'address': address,
-      'created_at': createdAt,
+      'created_at': createdAt.toIso8601String(),
     };
   }
 }
